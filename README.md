@@ -20,8 +20,10 @@ Open http://localhost:3000. Without `DATABASE_URL` the app starts in **demo mode
 
 ## Use a real database
 
-1. Create a PostgreSQL database (Supabase, Neon or your own) and set `DATABASE_URL`. With Supabase, use the pooled string there and the direct one in `DIRECT_URL`.
-2. Run `npm run db:deploy` to create the tables and categories.
+1. Connect a PostgreSQL database, either way:
+   - **Supabase through Vercel:** add the Supabase integration to the project. The app reads the `POSTGRES_*` variables it creates. Previews ignore them and stay on demo data.
+   - **Any other host, or by hand:** set `DATABASE_URL` for Production. With Supabase, use the pooled string there and the direct one in `DIRECT_URL`.
+2. Redeploy. Production builds create the tables and categories. Elsewhere, run `npm run db:deploy`.
 3. Create OAuth apps and set their keys:
 
 | Provider | Where | Callback URL |

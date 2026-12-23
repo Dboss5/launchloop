@@ -1,11 +1,13 @@
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { PrismaClient } from "@/generated/prisma/client";
+import { databaseUrls, forNodePostgres } from "./database-url";
 
 export async function createClient(): Promise<PrismaClient> {
-  if (process.env.DATABASE_URL) {
+  const { pooled } = databaseUrls();
+  if (pooled) {
     const { PrismaPg } = await import("@prisma/adapter-pg");
-    const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL, max: 5 });
+    const adapter = new PrismaPg({ connectionString: forNodePostgres(pooled), max: 5 });
     return new PrismaClient({ adapter });
   }
 
