@@ -1,3 +1,5 @@
+import { databaseUrls } from "./database-url";
+
 const vercelHost = process.env.VERCEL_PROJECT_PRODUCTION_URL;
 
 export const site = {
@@ -11,7 +13,7 @@ export const site = {
 };
 
 /** Without a database the app runs on an in-memory Postgres filled with fictional products. */
-export const isDemo = !process.env.DATABASE_URL;
+export const isDemo = !databaseUrls().pooled;
 
 export const authProviders = {
   github: Boolean(process.env.AUTH_GITHUB_ID && process.env.AUTH_GITHUB_SECRET),

@@ -49,3 +49,8 @@ it("pays points once per action, caps them daily and takes them back", async () 
   for (let i = 0; i < DAILY_LIMIT + 3; i++) await prisma.$transaction((tx) => award(tx, id, "comment", `c${i}`));
   expect(await balance()).toBe(start + DAILY_LIMIT * POINT_RULES.comment.points);
 });
+
+it("locks every table against Supabase's public web API", async () => {
+  const open = await prisma.$queryRaw`SELECT relname::text AS name FROM pg_class WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace AND NOT relrowsecurity`;
+  expect(open).toEqual([]);
+});

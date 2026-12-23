@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { databaseUrls, forNodePostgres } from "@/lib/database-url";
 import { monthlyRevenue, type StripeSubscription } from "@/lib/mrr";
 import { readMetadata } from "@/lib/page-metadata";
 import { parseDay, periodRange } from "@/lib/periods";
@@ -97,5 +98,27 @@ describe("input", () => {
   it("makes free slugs", async () => {
     expect(slugify("Café: Déjà Vu!")).toBe("cafe-deja-vu");
     expect(await uniqueSlug("A", async (s) => s === "a")).toBe("a-2");
+  });
+});
+
+describe("database connection", () => {
+  const pooled = "postgres://u:p%40ss@aws-0-eu.pooler.supabase.com:6543/postgres?sslmode=require&pgbouncer=true";
+  const direct = "postgres://u:p%40ss@aws-0-eu.pooler.supabase.com:5432/postgres?sslmode=require";
+  const integration = { POSTGRES_PRISMA_URL: pooled, POSTGRES_URL_NON_POOLING: direct };
+
+  it("uses the names from Vercel's Supabase integration, but never in previews", () => {
+    expect(databaseUrls({ ...integration, VERCEL_ENV: "production" })).toEqual({ pooled, direct });
+    expect(databaseUrls({ ...integration, VERCEL_ENV: "preview" })).toEqual({});
+    expect(databaseUrls({})).toEqual({});
+  });
+  it("keeps a hand-set database apart from the integration's", () => {
+    const own = "postgresql://a:b@localhost:5432/app";
+    expect(databaseUrls({ ...integration, DATABASE_URL: own })).toEqual({ pooled: own, direct: own });
+  });
+  it("encrypts Supabase connections and leaves the password intact", () => {
+    const url = databaseUrls({ DATABASE_URL: "postgresql://u:p%40ss@db.abc.supabase.co:5432/postgres" }).pooled!;
+    expect(url).toContain("sslmode=require");
+    expect(forNodePostgres(url)).toContain("uselibpqcompat=true");
+    expect(decodeURIComponent(new URL(url).password)).toBe("p@ss");
   });
 });
