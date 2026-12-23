@@ -1,5 +1,7 @@
 # LaunchLoop
 
+Live: https://launchloop-jade.vercel.app (demo data until a database is connected)
+
 A product launch board that keeps working after launch day. Makers get a ranked launch, a visibility score that rewards ongoing work, a public changelog and listings that AI assistants can read.
 
 Next.js (App Router), TypeScript, Tailwind CSS, shadcn/ui, Prisma, PostgreSQL and Auth.js.
