@@ -1,0 +1,256 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum PricingModel {
+  FREE
+  FREEMIUM
+  PAID
+  SUBSCRIPTION
+  OPEN_SOURCE
+}
+
+enum MediaType {
+  IMAGE
+  VIDEO
+}
+
+enum UpdateKind {
+  CHANGELOG
+  MILESTONE
+}
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String?   @unique
+  emailVerified DateTime?
+  image         String?
+  handle        String    @unique
+  headline      String?
+  bio           String?
+  website       String?
+  peerPoints    Int       @default(0)
+  createdAt     DateTime  @default(now())
+
+  accounts    Account[]
+  sessions    Session[]
+  products    Product[]
+  votes       Vote[]
+  comments    Comment[]
+  reviews     Review[]
+  helpful     ReviewHelpful[]
+  updates     MakerUpdate[]
+  pointEvents PointEvent[]
+
+  @@index([peerPoints(sort: Desc)])
+}
+
+model Account {
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  sessionToken String   @id
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model VerificationToken {
+  identifier String
+  token      String
+  expires    DateTime
+
+  @@id([identifier, token])
+}
+
+model Category {
+  id          String    @id @default(cuid())
+  slug        String    @unique
+  name        String
+  description String
+  products    Product[]
+}
+
+model Product {
+  id                 String       @id @default(cuid())
+  slug               String       @unique
+  name               String
+  tagline            String
+  description        String
+  url                String
+  logoUrl            String?
+  pricingModel       PricingModel
+  startingPriceCents Int?
+  platforms          String[]
+  useCases           String[]
+  audiences          String[]
+  alternatives       String[]
+  hidden             Boolean      @default(false)
+  launchAt           DateTime     @default(now())
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  // Denormalised counters, maintained in the same transaction as their source rows.
+  voteCount       Int   @default(0)
+  commentCount    Int   @default(0)
+  reviewCount     Int   @default(0)
+  ratingSum       Int   @default(0)
+  clickCount      Int   @default(0)
+  visibilityScore Float @default(0)
+
+  // Set only by a successful Stripe check; the key itself is never stored.
+  mrrCents      Int?
+  mrrCurrency   String?
+  mrrVerifiedAt DateTime?
+
+  ownerId    String
+  owner      User          @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  categories Category[]
+  media      Media[]
+  votes      Vote[]
+  comments   Comment[]
+  reviews    Review[]
+  updates    MakerUpdate[]
+  clicks     Click[]
+
+  @@index([launchAt])
+  @@index([visibilityScore(sort: Desc)])
+  @@index([ownerId])
+}
+
+model Media {
+  id        String    @id @default(cuid())
+  productId String
+  type      MediaType
+  url       String
+  alt       String
+  position  Int
+  product   Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, position])
+}
+
+model Vote {
+  userId    String
+  productId String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([userId, productId])
+  @@index([productId, createdAt])
+}
+
+model Comment {
+  id        String    @id @default(cuid())
+  productId String
+  userId    String
+  parentId  String?
+  body      String
+  deletedAt DateTime?
+  createdAt DateTime  @default(now())
+  product   Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parent    Comment?  @relation("Thread", fields: [parentId], references: [id], onDelete: Cascade)
+  replies   Comment[] @relation("Thread")
+
+  @@index([productId, createdAt])
+  @@index([userId])
+}
+
+model Review {
+  id        String          @id @default(cuid())
+  productId String
+  userId    String
+  rating    Int
+  body      String
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+  product   Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  helpful   ReviewHelpful[]
+
+  @@unique([userId, productId])
+  @@index([productId, createdAt])
+}
+
+model ReviewHelpful {
+  reviewId String
+  userId   String
+  review   Review @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([reviewId, userId])
+}
+
+model MakerUpdate {
+  id        String     @id @default(cuid())
+  productId String
+  authorId  String
+  kind      UpdateKind
+  title     String
+  body      String
+  createdAt DateTime   @default(now())
+  product   Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
+  author    User       @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt(sort: Desc)])
+  @@index([productId, createdAt])
+}
+
+/// One row per visitor, product and day. The visitor is a salted daily hash, not an IP.
+model Click {
+  productId String
+  visitor   String
+  day       DateTime @db.Date
+  createdAt DateTime @default(now())
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([productId, visitor, day])
+}
+
+/// Ledger behind User.peerPoints. The unique key stops the same action paying twice.
+model PointEvent {
+  id        String   @id @default(cuid())
+  userId    String
+  kind      String
+  refId     String
+  points    Int
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, kind, refId])
+  @@index([userId, kind, createdAt])
+}
+
+model RateLimit {
+  key       String   @id
+  count     Int
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
