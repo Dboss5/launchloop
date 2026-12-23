@@ -2,7 +2,15 @@
 
 Live: https://launchloop-jade.vercel.app (demo data until a database is connected)
 
-A product launch board that keeps working after launch day. Makers get a ranked launch, a visibility score that rewards ongoing work, a public changelog and listings that AI assistants can read.
+A software directory whose listings can be checked. Websites and prices are visited daily, closed products are marked, every score explains itself, and nobody can pay to rank.
+
+- **Find a match** turns a buyer's requirements into at most three products, with a reason for each requirement. A maker's silence shows as "not known".
+- **What we checked** shows dated results on each listing: website, price, owner and last confirmation.
+- **Price history, corrections and closures** stay public. Closed products keep their page and point to alternatives.
+- **Waiting to be seen** gives recent launches with the fewest views a place on the home page.
+- **Upcoming, Following and Results** let people follow a launch, hear about price changes, and let makers see what a listing brought them.
+
+The public rules are at `/how-it-works`. Update that page, and its list of changes, whenever a rule changes.
 
 Next.js (App Router), TypeScript, Tailwind CSS, shadcn/ui, Prisma, PostgreSQL and Auth.js.
 
@@ -45,8 +53,8 @@ Import the GitHub repository in Vercel. Pushes to `main` go to production, and e
 | `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | Google sign-in |
 | `NEXT_PUBLIC_SITE_URL` | A custom domain |
 | `ANTHROPIC_API_KEY` | AI auto-fill. Without it, auto-fill copies the page's own metadata |
-| `CRON_SECRET` | The daily score refresh in `vercel.json` |
-| `ADMIN_EMAILS` | People who can hide listings |
+| `CRON_SECRET` | The daily job in `vercel.json`: site and price checks, review ageing and scores |
+| `ADMIN_EMAILS` | People who can hide listings. Their own products are labelled as from the team |
 
 Redeploy after changing variables. Production builds apply pending migrations. Preview builds never do, so set `DATABASE_URL` for **Production only**, or give previews their own database.
 
@@ -68,12 +76,19 @@ The weights are in `src/lib/scoring.ts`, and the query is in `src/lib/ranking.ts
 
 **Verified MRR** adds up a maker's active Stripe subscriptions, before discounts, using a restricted read-only key. The key is used once and never stored.
 
+**Reviews** count for 365 days. Reviews written in exchange for something stay visible and never count.
+
+## Daily checks
+
+`src/lib/checks.ts` visits listings that haven't been checked for 20 hours, longest wait first, for up to 220 seconds a run. A site is marked as not answering after three failed days in a row. If the directory grows past what one run can visit, checks spread over several days, so run the job more often or raise the limits.
+
 ## For AI assistants
 
 | Address | What it is |
 | --- | --- |
 | `/api/mcp` | MCP server (Streamable HTTP, read only) |
 | `/api/v1/products`, `/api/v1/products/{slug}` | JSON API |
+| `/api/v1/match` | Up to three products for a set of needs, with reasons |
 | `/feed.json` | JSON Feed of the newest launches |
 | `/llms.txt` | Plain-text guide for language models |
 

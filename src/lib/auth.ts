@@ -9,6 +9,7 @@ import GitHub from "next-auth/providers/github";
 import Google from "next-auth/providers/google";
 import { PrismaAdapter } from "@auth/prisma-adapter";
 import type { PrismaClient } from "@/generated/prisma/client";
+import { adminEmails } from "./admins";
 import { authProviders, isDemo } from "./config";
 import { db } from "./db";
 import { DEMO_USER_ID } from "./demo/constants";
@@ -62,12 +63,11 @@ export const getViewer = cache(async () => {
   const prisma = await db();
   const user = await prisma.user.findUnique({
     where: { id: session.user.id },
-    select: { id: true, name: true, handle: true, image: true, email: true, peerPoints: true },
+    select: { id: true, name: true, handle: true, image: true, email: true, peerPoints: true, followingSeenAt: true },
   });
   if (!user) return null;
-  const admins = (process.env.ADMIN_EMAILS ?? "").toLowerCase().split(",").map((e) => e.trim()).filter(Boolean);
   const { email, ...rest } = user;
-  return { ...rest, isAdmin: Boolean(email && admins.includes(email.toLowerCase())) };
+  return { ...rest, isAdmin: Boolean(email && adminEmails().includes(email.toLowerCase())) };
 });
 
 export type Viewer = NonNullable<Awaited<ReturnType<typeof getViewer>>>;

@@ -5,6 +5,7 @@ import { useRef, useState, useTransition } from "react";
 import { Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { analyzeUrl, saveProduct } from "@/lib/actions";
+import { FACTS } from "@/lib/buying-facts";
 import { PLATFORMS, PRICING_LABELS } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { FieldErrors, ProductInput } from "@/lib/validation";
@@ -18,11 +19,14 @@ export type FormValues = {
   url: string; name: string; tagline: string; description: string; logoUrl: string;
   pricingModel: Pricing; startingPrice: string; platforms: string[]; categories: string[];
   useCases: string; audiences: string; alternatives: string; media: string; launchAt: string;
+  pricingUrl: string; integrations: string; paymentMethods: string[]; currencies: string[]; dataRegions: string[];
+  safeguards: string[]; languages: string[]; teaser: boolean;
 };
 
 const EMPTY: FormValues = {
   url: "", name: "", tagline: "", description: "", logoUrl: "", pricingModel: "FREEMIUM", startingPrice: "",
   platforms: ["Web"], categories: [], useCases: "", audiences: "", alternatives: "", media: "", launchAt: "",
+  pricingUrl: "", integrations: "", paymentMethods: [], currencies: [], dataRegions: [], safeguards: [], languages: [], teaser: true,
 };
 
 const commaList = (text: string) => text.split(",").map((s) => s.trim()).filter(Boolean);
@@ -72,8 +76,10 @@ export function ProductForm({ categories, today, product }: Props) {
           pricingModel: v.pricingModel, startingPrice: v.startingPrice.trim() ? Number(v.startingPrice) : null,
           platforms: v.platforms as ProductInput["platforms"], categories: v.categories,
           useCases: commaList(v.useCases), audiences: commaList(v.audiences), alternatives: commaList(v.alternatives),
-          media: lines(v.media), launchAt: v.launchAt || null,
-        },
+          media: lines(v.media), launchAt: v.launchAt || null, teaser: v.teaser,
+          pricingUrl: v.pricingUrl.trim(), integrations: commaList(v.integrations),
+          paymentMethods: v.paymentMethods, currencies: v.currencies, dataRegions: v.dataRegions, safeguards: v.safeguards, languages: v.languages,
+        } as ProductInput,
         product?.id,
       );
       if (result.ok) {
@@ -87,7 +93,7 @@ export function ProductForm({ categories, today, product }: Props) {
   }
 
   const field = (key: keyof FormValues) => ({ id: key, "aria-describedby": `${key}-note`, "aria-invalid": Boolean(errors[key]) });
-  const text = (key: "url" | "name" | "tagline" | "logoUrl" | "startingPrice" | "useCases" | "audiences" | "alternatives" | "launchAt") => ({
+  const text = (key: "url" | "name" | "tagline" | "logoUrl" | "startingPrice" | "useCases" | "audiences" | "alternatives" | "launchAt" | "pricingUrl" | "integrations") => ({
     ...field(key), value: v[key], onChange: (e: React.ChangeEvent<HTMLInputElement>) => set(key, e.target.value),
   });
 
@@ -119,7 +125,7 @@ export function ProductForm({ categories, today, product }: Props) {
             <Chips legend="Categories" note="Pick up to 3." error={errors.categories} options={categories.map((c) => [c.slug, c.name])} selected={v.categories} onChange={(next) => set("categories", next)} max={3} />
           </Section>
 
-          <Section title="Details that help people and AI assistants find you">
+          <Section title="Who it fits">
             <Chips legend="Platforms" error={errors.platforms} options={PLATFORMS.map((p) => [p, p])} selected={v.platforms} onChange={(next) => set("platforms", next)} />
             <div className="grid gap-5 sm:grid-cols-2">
               <Field id="pricingModel" label="Pricing" error={errors.pricingModel}>
@@ -131,9 +137,18 @@ export function ProductForm({ categories, today, product }: Props) {
                 <Input inputMode="decimal" {...text("startingPrice")} />
               </Field>
             </div>
+            <Field id="pricingUrl" label="Pricing page" error={errors.pricingUrl} hint="We visit it daily and show whether the price still matches. Leave empty to use your home page."><Input type="url" placeholder="https://yourproduct.com/pricing" {...text("pricingUrl")} /></Field>
             <Field id="useCases" label="Use cases" error={errors.useCases} hint="Separate with commas."><Input placeholder="Invoice reminders, Cash flow tracking" {...text("useCases")} /></Field>
             <Field id="audiences" label="Who it's for" error={errors.audiences} hint="Separate with commas."><Input placeholder="Freelancers, Small agencies" {...text("audiences")} /></Field>
             <Field id="alternatives" label="Alternatives" error={errors.alternatives} hint="Products people might compare you with. Listed ones appear in your comparison table."><Input {...text("alternatives")} /></Field>
+          </Section>
+
+          <Section title="What buyers ask first">
+            <p className="-mt-3 text-sm text-muted-foreground">All optional. Anything you skip is shown as not answered, and can&apos;t match a buyer who needs it.</p>
+            <Field id="integrations" label="Works with" error={errors.integrations} hint="Separate with commas."><Input placeholder="Slack, Google Sheets, Zapier" {...text("integrations")} /></Field>
+            {FACTS.flatMap(({ key, label, options }) => (options && key !== "integrations" ? [
+              <Chips key={key} legend={label} error={errors[key]} options={options.map((o) => [o, o])} selected={v[key]} onChange={(next) => set(key, next)} />,
+            ] : []))}
           </Section>
 
           <Section title="Images and video">
@@ -147,6 +162,12 @@ export function ProductForm({ categories, today, product }: Props) {
               <Field id="launchAt" label="Date" error={errors.launchAt} hint="Leave empty to launch now. Later dates open at midnight UTC and get the full day on the board.">
                 <Input type="date" min={today} className="sm:max-w-52" {...text("launchAt")} />
               </Field>
+              {v.launchAt > today && (
+                <label className="flex items-start gap-2 text-sm">
+                  <input type="checkbox" checked={v.teaser} onChange={(e) => set("teaser", e.target.checked)} className="mt-0.5 accent-primary" />
+                  <span>Show it on Upcoming until then, so people can follow it before launch.</span>
+                </label>
+              )}
             </Section>
           )}
           <Button type="submit" size="lg" disabled={saving}>{saving ? "Saving…" : product ? "Save changes" : v.launchAt && v.launchAt > today ? "Schedule launch" : "Launch now"}</Button>

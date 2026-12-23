@@ -4,9 +4,9 @@ const vercelHost = process.env.VERCEL_PROJECT_PRODUCTION_URL;
 
 export const site = {
   name: "LaunchLoop",
-  tagline: "Launch once. Stay discoverable.",
+  tagline: "Software you can check.",
   description:
-    "Launch your product to a community of makers, keep it visible as you ship, and make it easy for AI assistants to recommend.",
+    "Find software with prices, claims and status checked against the maker's own site, ranked by public rules nobody can buy.",
   url: (
     process.env.NEXT_PUBLIC_SITE_URL || (vercelHost ? `https://${vercelHost}` : "http://localhost:3000")
   ).replace(/\/$/, ""),

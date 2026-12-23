@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { MessageCircle, TrendingUp } from "lucide-react";
-import { PRICING_LABELS } from "@/lib/format";
+import { site } from "@/lib/config";
+import { priceLabel } from "@/lib/format";
 import type { ProductCardData } from "@/lib/queries";
 import { MrrBadge, Pill, ScorePill } from "./pills";
 import { ProductLogo } from "./product-logo";
@@ -13,9 +14,10 @@ type Props = {
   showScore?: boolean;
   voted: boolean;
   viewerId?: string;
+  fromTeam?: boolean;
 };
 
-export function ProductCard({ product: p, rank, recentVotes = 0, showScore, voted, viewerId }: Props) {
+export function ProductCard({ product: p, rank, recentVotes = 0, showScore, voted, viewerId, fromTeam }: Props) {
   return (
     <li className="relative flex items-center gap-3 rounded-xl border bg-card p-3 transition-colors hover:border-input sm:gap-4 sm:p-4">
       {rank !== undefined && (
@@ -41,7 +43,9 @@ export function ProductCard({ product: p, rank, recentVotes = 0, showScore, vote
               {c.name}
             </Link>
           ))}
-          <Pill className="max-sm:hidden">{PRICING_LABELS[p.pricingModel]}</Pill>
+          {p.discontinuedAt ? <Pill className="bg-amber-500/15 text-foreground">Discontinued</Pill> : p.siteStatus === "DOWN" && <Pill className="bg-amber-500/15 text-foreground">Website not answering</Pill>}
+          {fromTeam && <Pill>From the {site.name} team</Pill>}
+          <Pill>{priceLabel(p)}</Pill>
           <MrrBadge cents={p.mrrCents} currency={p.mrrCurrency} />
           {p.commentCount > 0 && (
             <span className="inline-flex items-center gap-1 px-1 text-xs text-muted-foreground tabular-nums">

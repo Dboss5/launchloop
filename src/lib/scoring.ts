@@ -13,11 +13,16 @@ export function launchScore(votes: number, recentVotes: number) {
 }
 
 export const HALF_LIFE_DAYS = 30;
+/** Older reviews stay readable but stop counting. Software changes too much in a year. */
+export const REVIEW_WINDOW_DAYS = 365;
+export function reviewCounts(r: { incentivised: boolean; updatedAt: Date }, now = Date.now()) {
+  return !r.incentivised && now - r.updatedAt.getTime() < REVIEW_WINDOW_DAYS * 86_400_000;
+}
 export const WEIGHTS = {
   vote: 1,
   /** Per person per day, so one long argument can't dominate. Owner comments don't count. */
   comment: 3,
-  /** Multiplied by the star rating. */
+  /** Multiplied by the star rating. Reviews written for a reward count for nothing. */
   reviewStar: 1.5,
   /** At most one per product per day. */
   update: 8,

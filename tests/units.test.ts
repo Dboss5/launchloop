@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { databaseUrls, forNodePostgres } from "@/lib/database-url";
+import { hasNeed, matchProducts, type Matchable } from "@/lib/match";
+import { parseNeed } from "@/lib/need";
+import { findPrice } from "@/lib/price-text";
 import { monthlyRevenue, type StripeSubscription } from "@/lib/mrr";
 import { readMetadata } from "@/lib/page-metadata";
 import { parseDay, periodRange } from "@/lib/periods";
@@ -84,7 +87,7 @@ describe("Stripe MRR", () => {
 describe("input", () => {
   const valid = {
     url: "https://acme.example", name: "Acme", tagline: "Does a useful thing", description: "A sentence that is long enough to pass the check.",
-    logoUrl: "", pricingModel: "FREE" as const, startingPrice: null, platforms: ["Web" as const], categories: ["ai"], useCases: [], audiences: [], alternatives: [], media: [], launchAt: null,
+    logoUrl: "", pricingModel: "FREE" as const, startingPrice: null, platforms: ["Web" as const], categories: ["ai"], useCases: [], audiences: [], alternatives: [], media: [], launchAt: null, pricingUrl: "", integrations: [], paymentMethods: [], currencies: [], dataRegions: [], safeguards: [], languages: [], teaser: true,
   };
   it("accepts a normal listing", () => expect(productInput.safeParse(valid).success).toBe(true));
   it.each(["javascript:alert(1)", "data:text/html,x", "ftp://a.example"])("rejects %s links", (url) => {
@@ -120,5 +123,47 @@ describe("database connection", () => {
     expect(url).toContain("sslmode=require");
     expect(forNodePostgres(url)).toContain("uselibpqcompat=true");
     expect(decodeURIComponent(new URL(url).password)).toBe("p@ss");
+  });
+});
+
+describe("price check", () => {
+  const seen = (text: string, dollars: number | null, model: "SUBSCRIPTION" | "FREE" | "OPEN_SOURCE" = "SUBSCRIPTION") => findPrice(text, model, dollars && dollars * 100);
+  it("finds the stated price in common formats", () => {
+    for (const text of ["Pro $19/mo", "US$ 19.00 per user", "USD 19", "19 USD monthly", "From $9, $19 and $99"]) expect(seen(text, 19), text).toBe("FOUND");
+    expect(seen("Enterprise $1,200 a year", 1200)).toBe("FOUND");
+  });
+  it("doesn't confuse a longer number with the price", () => {
+    for (const text of ["$190", "$19.50", "$1,900", "$119"]) expect(seen(text, 19), text).toBe("NOT_FOUND");
+  });
+  it("says so when a page has no readable price", () => {
+    expect(seen("Loading plans", 19)).toBe("UNREADABLE");
+    expect(seen("Free forever", null, "FREE")).toBe("FOUND");
+    expect(seen("", null, "OPEN_SOURCE")).toBeNull();
+  });
+});
+
+describe("matching", () => {
+  const base: Matchable = {
+    id: "a", name: "Invoxel", tagline: "Invoices that chase themselves", description: "Sends invoices", url: "https://example.com", pricingModel: "SUBSCRIPTION", startingPriceCents: 1500,
+    platforms: ["Web"], useCases: ["Late payment reminders"], audiences: ["Freelancers"], alternatives: [], paymentMethods: [], currencies: ["EUR"], dataRegions: ["European Union"], safeguards: ["Data export"], integrations: ["Slack"], categories: [{ name: "Finance" }], visibilityScore: 10,
+  };
+  const loud = { ...base, id: "b", startingPriceCents: 9900, visibilityScore: 99 };
+  it("drops products that miss a requirement, however popular", () => {
+    const { matches, near } = matchProducts([loud, base], { text: "chase late invoices", budget: 20 });
+    expect(matches.map((m) => m.product.id)).toEqual(["a"]);
+    expect(near.map((m) => m.product.id)).toEqual(["b"]);
+  });
+  it("never presents silence as a yes", () => {
+    const [m] = matchProducts([base], { pay: "PayPal" }).matches;
+    expect(m.reasons[0].verdict).toBe("unknown");
+    const known = { ...base, id: "c", paymentMethods: ["PayPal"], visibilityScore: 0 };
+    expect(matchProducts([base, known], { pay: "PayPal" }).matches[0].product.id).toBe("c");
+  });
+  it("needs more than one shared word", () => {
+    expect(matchProducts([base], { text: "edit wedding videos invoices" }).matches).toEqual([]);
+  });
+  it("reads needs from an address and ignores nonsense", () => {
+    expect(parseNeed({ budget: "-4", region: "european union", safeguards: ["data export", "magic"], pay: "gold" })).toMatchObject({ budget: undefined, region: "European Union", safeguards: ["Data export"], pay: undefined });
+    expect(hasNeed(parseNeed({ need: "the best software for me" }))).toBe(false);
   });
 });
