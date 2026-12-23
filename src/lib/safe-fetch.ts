@@ -13,7 +13,12 @@ const MAX_BYTES = 1_000_000;
 const TIMEOUT_MS = 8_000;
 const MAX_REDIRECTS = 4;
 
-export class FetchError extends Error {}
+export class FetchError extends Error {
+  /** `answered` is set when a server replied, even if the reply was no use to us. */
+  constructor(message: string, readonly answered?: { status: number }) {
+    super(message);
+  }
+}
 
 export function isPublicAddress(address: string) {
   try {
@@ -68,11 +73,11 @@ function request(url: URL, signal: AbortSignal): Promise<Page | { redirect: stri
         }
         if (status !== 200) {
           res.destroy();
-          return reject(new FetchError(`The site answered with status ${status}.`));
+          return reject(new FetchError(`The site answered with status ${status}.`, { status }));
         }
         if (!/html/i.test(res.headers["content-type"] ?? "")) {
           res.destroy();
-          return reject(new FetchError("That address isn't a web page."));
+          return reject(new FetchError("That address isn't a web page.", { status }));
         }
         const chunks: Buffer[] = [];
         let size = 0;

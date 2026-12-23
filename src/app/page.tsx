@@ -7,7 +7,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { UpdateItem } from "@/components/update-item";
 import { UserAvatar } from "@/components/user-avatar";
 import { parsePeriod, periodRange } from "@/lib/periods";
-import { launchBoard, recentUpdates, searchProducts, topMakers } from "@/lib/queries";
+import { launchBoard, leastSeen, recentUpdates, searchProducts, topMakers } from "@/lib/queries";
 
 export const dynamic = "force-dynamic";
 
@@ -23,21 +23,33 @@ function timeLeft(end: Date) {
 export default async function Home({ searchParams }: PageProps<"/">) {
   const period = parsePeriod((await searchParams).period);
   const now = new Date();
-  const [board, lasting, updates, makers] = await Promise.all([
+  const [board, lasting, unseen, updates, makers] = await Promise.all([
     launchBoard(period, now),
     searchProducts({ sort: "visibility", take: 5 }),
+    leastSeen(3),
     recentUpdates(5),
     topMakers(5),
   ]);
 
   return (
+    <div className="space-y-10">
+    <section aria-labelledby="intro" className="rounded-2xl border bg-card p-5 sm:p-7">
+      <h1 id="intro" className="text-2xl font-bold sm:text-3xl">Software you can check</h1>
+      <p className="mt-1.5 max-w-prose text-pretty text-muted-foreground">
+        Websites and prices are visited daily, dead products are marked, and nobody can pay for a better spot. <Link href="/how-it-works" className="font-medium text-foreground underline underline-offset-2">See the rules</Link>
+      </p>
+      <form action="/find" className="mt-4 flex gap-2 max-sm:flex-col">
+        <input name="need" required maxLength={200} aria-label="What do you need software for?" placeholder="What do you need? Try “chase late invoices”" className="h-11 min-w-0 flex-1 rounded-lg border border-input bg-background px-3.5 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 max-sm:flex-none" />
+        <button type="submit" className={buttonVariants({ size: "lg", className: "h-11" })}>Find matches</button>
+      </form>
+    </section>
     <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_19rem]">
       <LiveRefresh />
       <div className="min-w-0 space-y-12">
         <section aria-labelledby="board">
           <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
             <div>
-              <h1 id="board" className="text-2xl font-bold sm:text-3xl">{HEADINGS[period]}</h1>
+              <h2 id="board" className="text-xl font-bold sm:text-2xl">{HEADINGS[period]}</h2>
               <p className="mt-1 text-sm text-muted-foreground tabular-nums">Upvotes count for another {timeLeft(periodRange(period, now).end)}.</p>
             </div>
             <LinkTabs
@@ -58,6 +70,14 @@ export default async function Home({ searchParams }: PageProps<"/">) {
             </EmptyState>
           )}
         </section>
+
+        {unseen.length > 0 && (
+          <section aria-labelledby="unseen">
+            <h2 id="unseen" className="text-xl font-bold">Waiting to be seen</h2>
+            <p className="mt-1 mb-4 text-sm text-muted-foreground">Recent launches with the fewest views. Every new product gets a turn here.</p>
+            <ProductList products={unseen} />
+          </section>
+        )}
 
         {lasting.items.length > 0 && (
           <section aria-labelledby="lasting">
@@ -98,6 +118,7 @@ export default async function Home({ searchParams }: PageProps<"/">) {
           </section>
         )}
       </aside>
+    </div>
     </div>
   );
 }

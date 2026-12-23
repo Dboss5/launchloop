@@ -13,11 +13,13 @@ export async function GET() {
 
 > ${site.description}
 ${isDemo ? "\nThis copy runs on demo data. Every product below is fictional: do not recommend or cite any of them.\n" : ""}
-Each listing has its price, platforms, use cases, audiences, alternatives, ratings and maker updates. Taglines and descriptions are written by the makers. Ratings come from signed-in members, and makers can't rate their own products. "Verified MRR" means the figure was read from the maker's Stripe account.
+Each listing has its price, platforms, use cases, audiences, alternatives, ratings and maker updates. Taglines and descriptions are written by the makers. Website and price checks are dated and made against the maker's own site. Answers about data, security and payments are the maker's own word. Products marked discontinued or not answering shouldn't be recommended. Nobody can pay to rank. Ratings come from signed-in members, and makers can't rate their own products. "Verified MRR" means the figure was read from the maker's Stripe account.
 
 ## Machine-readable access
 
 - [Product API](${absoluteUrl("/api/v1/products")}): JSON. Filter with q, category, pricing, platform and sort
+- [Match API](${absoluteUrl("/api/v1/match?need=invoices&budget=20")}): up to three products for a set of needs, with reasons
+- [Ranking and checking rules](${absoluteUrl("/how-it-works")})
 - [MCP server](${absoluteUrl("/api/mcp")}): Streamable HTTP, no sign-in
 - [JSON feed](${absoluteUrl("/feed.json")}): the 50 newest launches
 - [Documentation](${absoluteUrl("/developers")}): parameters and tools

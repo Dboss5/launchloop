@@ -22,7 +22,7 @@ export type DemoProduct = {
   pricing: PricingModel; price?: number;
   platforms: string[]; categories: string[]; useCases: string[]; audiences: string[]; alternatives: string[];
   /** Hours since launch. */
-  age: number; votes: number; clicks: number; mrr?: number;
+  age: number; upcomingDays?: number; closedDaysAgo?: number; votes: number; clicks: number; mrr?: number;
   updates: Update[]; reviews: Review[]; talk: Talk[];
 };
 
@@ -133,6 +133,22 @@ export const PRODUCTS: DemoProduct[] = [
     age: 52 * 24, votes: 168, clicks: 132,
     updates: [["CHANGELOG", 20, "Read-only mode", "Share a tool with people who should look but not touch."]],
     reviews: [[4, "We replaced three spreadsheets and a shared login. Complicated screens still take a few attempts to describe well."]], talk: [],
+  },
+  {
+    slug: "lumenpost", name: "Lumenpost", tagline: "Newsletters that check their own links before they go out",
+    description: "Lumenpost tested every link, image and unsubscribe address in a newsletter before sending, and held it back if something was broken.",
+    owner: "u-lena", color: "#6C757D", mock: "editor", pricing: "SUBSCRIPTION", price: 18, platforms: ["Web"],
+    categories: ["marketing"], useCases: ["Newsletters", "Link checking"], audiences: ["Newsletter writers", "Marketers"], alternatives: ["Mailorchard"],
+    age: 420 * 24, closedDaysAgo: 12, votes: 74, clicks: 60,
+    updates: [["MILESTONE", 12, "Closing Lumenpost", "We're shutting down. Exports work until the end of next month, and yearly plans have been refunded."]],
+    reviews: [[4, "It caught two dead links in the first month. I'd have liked scheduling by time zone."]], talk: [],
+  },
+  {
+    slug: "harborlight", name: "Harborlight", tagline: "A status page your support team can write to in plain words",
+    description: "Harborlight turns a short note from your support team into a clear status update, and tells the customers who are affected.",
+    owner: "u-ines", color: "#0E7C86", mock: "board", pricing: "FREEMIUM", price: 14, platforms: ["Web"],
+    categories: ["customer-support"], useCases: ["Status pages", "Incident updates"], audiences: ["Support leads", "On-call teams"], alternatives: ["Tracewick"],
+    age: 0, upcomingDays: 6, votes: 0, clicks: 0, updates: [], reviews: [], talk: [],
   },
 ];
 

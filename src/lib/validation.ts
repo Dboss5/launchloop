@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { PricingModel } from "@/generated/prisma/enums";
+import { PricingModel, ReviewBasis } from "@/generated/prisma/enums";
+import { CORRECTABLE, CURRENCIES, DATA_REGIONS, LANGUAGES, PAYMENT_METHODS, SAFEGUARDS } from "./buying-facts";
 import { PLATFORMS } from "./format";
 
 const webUrl = z.url({ protocol: /^https?$/, message: "Enter a full address, starting with https://" }).max(500);
@@ -21,6 +22,14 @@ export const productInput = z.object({
   audiences: list(8),
   alternatives: list(8),
   media: z.array(secureUrl).max(8, "Add up to 8 images or videos."),
+  pricingUrl: z.union([z.literal(""), webUrl]).transform((v) => v || null),
+  integrations: list(20),
+  paymentMethods: z.array(z.enum(PAYMENT_METHODS)),
+  currencies: z.array(z.enum(CURRENCIES)),
+  dataRegions: z.array(z.enum(DATA_REGIONS)),
+  safeguards: z.array(z.enum(SAFEGUARDS)),
+  languages: z.array(z.enum(LANGUAGES)),
+  teaser: z.boolean(),
   launchAt: z.iso.date().nullable(),
 });
 export type ProductInput = z.input<typeof productInput>;
@@ -35,7 +44,22 @@ export const reviewInput = z.object({
   productId: z.string(),
   rating: z.number().int().min(1, "Pick a star rating.").max(5),
   body: z.string().trim().min(20, "Write at least 20 characters.").max(3000),
+  basis: z.enum(ReviewBasis, "Say how you used it."),
+  incentivised: z.boolean(),
 });
+
+export const correctionInput = z.object({
+  productId: z.string(),
+  field: z.enum(CORRECTABLE, "Pick what's wrong."),
+  suggestion: z.string().trim().min(5, "Say what it should be.").max(500),
+  sourceUrl: z.union([z.literal(""), webUrl]).transform((v) => v || null),
+});
+
+export const answerInput = z
+  .object({ id: z.string(), accept: z.boolean(), response: z.string().trim().max(500) })
+  .refine((v) => v.accept || v.response.length >= 10, { path: ["response"], message: "Explain why, in at least 10 characters." });
+
+export const reasonInput = z.string().trim().min(10, "Write at least 10 characters.").max(1000);
 
 export const updateInput = z.object({
   productId: z.string(),

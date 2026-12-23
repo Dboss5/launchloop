@@ -4,14 +4,20 @@ import { useRouter } from "next/navigation";
 import { useOptimistic, useState, useTransition } from "react";
 import { Star, ThumbsUp } from "lucide-react";
 import { toast } from "sonner";
-import { saveReview, setHelpful } from "@/lib/actions";
+import type { ReviewBasis } from "@/generated/prisma/enums";
+import { replyToReview, saveReview, setHelpful } from "@/lib/actions";
+import { BASIS_LABELS } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Button } from "./ui/button";
 import { Textarea } from "./ui/textarea";
 
-export function ReviewForm({ productId, existing }: { productId: string; existing: { rating: number; body: string } | null }) {
+type Existing = { rating: number; body: string; basis: ReviewBasis | null; incentivised: boolean };
+
+export function ReviewForm({ productId, existing }: { productId: string; existing: Existing | null }) {
   const [rating, setRating] = useState(existing?.rating ?? 0);
   const [body, setBody] = useState(existing?.body ?? "");
+  const [basis, setBasis] = useState(existing?.basis ?? null);
+  const [incentivised, setIncentivised] = useState(existing?.incentivised ?? false);
   const [pending, startTransition] = useTransition();
   return (
     <form
@@ -19,7 +25,7 @@ export function ReviewForm({ productId, existing }: { productId: string; existin
       onSubmit={(e) => {
         e.preventDefault();
         startTransition(async () => {
-          const result = await saveReview({ productId, rating, body });
+          const result = await saveReview({ productId, rating, body, basis, incentivised });
           if (!result.ok) return void toast.error(result.error);
           toast.success(result.points ? `Review saved. You earned ${result.points} Peer Points.` : "Review saved.");
         });
@@ -38,7 +44,17 @@ export function ReviewForm({ productId, existing }: { productId: string; existin
         </div>
       </fieldset>
       <Textarea value={body} onChange={(e) => setBody(e.target.value)} required minLength={20} maxLength={3000} rows={3} aria-label="Your review" placeholder="What did you use it for? What worked, and what didn't?" />
-      <Button type="submit" disabled={pending || !rating}>{pending ? "Saving…" : existing ? "Update review" : "Post review"}</Button>
+      <fieldset className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
+        <legend className="mb-1.5 font-semibold">How do you use it?</legend>
+        {(Object.keys(BASIS_LABELS) as ReviewBasis[]).map((value) => (
+          <label key={value} className="flex items-center gap-2"><input type="radio" name="basis" required checked={basis === value} onChange={() => setBasis(value)} className="accent-primary" /> {BASIS_LABELS[value]}</label>
+        ))}
+      </fieldset>
+      <label className="flex items-start gap-2 text-sm">
+        <input type="checkbox" checked={incentivised} onChange={(e) => setIncentivised(e.target.checked)} className="mt-0.5 accent-primary" />
+        <span>I was offered something for this review. <span className="text-muted-foreground">It will be shown with a label, and won&apos;t count toward the rating.</span></span>
+      </label>
+      <Button type="submit" disabled={pending || !rating || !basis}>{pending ? "Saving…" : existing ? "Update review" : "Post review"}</Button>
     </form>
   );
 }
@@ -62,5 +78,28 @@ export function HelpfulButton({ reviewId, count, on, signedIn, own, signInHref }
     >
       <ThumbsUp aria-hidden /> Helpful{state.count > 0 && ` (${state.count})`}
     </Button>
+  );
+}
+
+export function ReplyForm({ reviewId, existing }: { reviewId: string; existing: string | null }) {
+  const [open, setOpen] = useState(false);
+  const [reply, setReply] = useState(existing ?? "");
+  const [pending, startTransition] = useTransition();
+  if (!open) return <Button variant="ghost" size="sm" onClick={() => setOpen(true)}>{existing ? "Edit your reply" : "Reply"}</Button>;
+  return (
+    <form
+      className="mt-2 w-full space-y-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        startTransition(async () => {
+          const result = await replyToReview(reviewId, reply);
+          if (!result.ok) return void toast.error(result.error);
+          setOpen(false);
+        });
+      }}
+    >
+      <Textarea value={reply} onChange={(e) => setReply(e.target.value)} rows={3} maxLength={1000} required aria-label="Your reply" />
+      <Button type="submit" size="sm" disabled={pending}>{pending ? "Posting…" : "Post reply"}</Button>
+    </form>
   );
 }

@@ -25,6 +25,32 @@ enum UpdateKind {
   MILESTONE
 }
 
+enum SiteStatus {
+  UNKNOWN
+  UP
+  DOWN
+}
+
+/// What our daily visit saw on the maker's pricing page.
+enum PriceCheck {
+  FOUND
+  NOT_FOUND
+  UNREADABLE
+}
+
+/// How the reviewer came to use the product, in their own words.
+enum ReviewBasis {
+  PAID
+  FREE_PLAN
+  TRIAL
+}
+
+enum CorrectionStatus {
+  OPEN
+  ACCEPTED
+  DECLINED
+}
+
 model User {
   id            String    @id @default(cuid())
   name          String?
@@ -47,6 +73,10 @@ model User {
   helpful     ReviewHelpful[]
   updates     MakerUpdate[]
   pointEvents PointEvent[]
+  follows     Follow[]
+  corrections Correction[]
+
+  followingSeenAt DateTime @default(now())
 
   @@index([peerPoints(sort: Desc)])
 }
@@ -109,10 +139,37 @@ model Product {
   useCases           String[]
   audiences          String[]
   alternatives       String[]
-  hidden             Boolean      @default(false)
-  launchAt           DateTime     @default(now())
-  createdAt          DateTime     @default(now())
-  updatedAt          DateTime     @updatedAt
+
+  // Buying facts. An empty list means the maker hasn't said, and is shown that way.
+  pricingUrl         String?
+  integrations       String[]
+  currencies         String[]
+  paymentMethods     String[]
+  dataRegions        String[]
+  safeguards         String[]
+  languages          String[]
+  /// When the maker last said every detail is still right.
+  detailsConfirmedAt DateTime @default(now())
+
+  // Written only by our own visits to the maker's site. See lib/checks.ts.
+  siteStatus     SiteStatus  @default(UNKNOWN)
+  siteCheckedAt  DateTime?
+  siteFailures   Int         @default(0)
+  siteDownSince  DateTime?
+  priceCheck     PriceCheck?
+  priceCheckedAt DateTime?
+  discontinuedAt DateTime?
+  /// Set when the maker\'s own site carried this listing\'s code or a link back to it.
+  ownerProvenAt DateTime?
+
+  hidden       Boolean  @default(false)
+  hiddenReason String?
+  appeal       String?
+  /// Shows a scheduled launch on the Upcoming page.
+  teaser       Boolean  @default(false)
+  launchAt     DateTime @default(now())
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
   // Denormalised counters, maintained in the same transaction as their source rows.
   voteCount       Int   @default(0)
@@ -120,6 +177,7 @@ model Product {
   reviewCount     Int   @default(0)
   ratingSum       Int   @default(0)
   clickCount      Int   @default(0)
+  viewCount       Int   @default(0)
   visibilityScore Float @default(0)
 
   // Set only by a successful Stripe check; the key itself is never stored.
@@ -127,17 +185,22 @@ model Product {
   mrrCurrency   String?
   mrrVerifiedAt DateTime?
 
-  ownerId    String
-  owner      User          @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  categories Category[]
-  media      Media[]
-  votes      Vote[]
-  comments   Comment[]
-  reviews    Review[]
-  updates    MakerUpdate[]
-  clicks     Click[]
+  ownerId     String
+  owner       User          @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  categories  Category[]
+  media       Media[]
+  votes       Vote[]
+  comments    Comment[]
+  reviews     Review[]
+  updates     MakerUpdate[]
+  clicks      Click[]
+  views       View[]
+  follows     Follow[]
+  prices      PriceChange[]
+  corrections Correction[]
 
   @@index([launchAt])
+  @@index([siteCheckedAt])
   @@index([visibilityScore(sort: Desc)])
   @@index([ownerId])
 }
@@ -183,16 +246,21 @@ model Comment {
 }
 
 model Review {
-  id        String          @id @default(cuid())
-  productId String
-  userId    String
-  rating    Int
-  body      String
-  createdAt DateTime        @default(now())
-  updatedAt DateTime        @updatedAt
-  product   Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
-  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
-  helpful   ReviewHelpful[]
+  id           String          @id @default(cuid())
+  productId    String
+  userId       String
+  rating       Int
+  body         String
+  basis        ReviewBasis?
+  /// The reviewer was offered something for writing it.
+  incentivised Boolean         @default(false)
+  reply        String?
+  repliedAt    DateTime?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  product      Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  helpful      ReviewHelpful[]
 
   @@unique([userId, productId])
   @@index([productId, createdAt])
@@ -231,6 +299,59 @@ model Click {
   product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
 
   @@id([productId, visitor, day])
+}
+
+/// One row per person, listing and day, counted like Click.
+model View {
+  productId String
+  visitor   String
+  day       DateTime @db.Date
+  createdAt DateTime @default(now())
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([productId, visitor, day])
+}
+
+model Follow {
+  userId    String
+  productId String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([userId, productId])
+  @@index([productId])
+}
+
+/// Append only. The first row is the price at launch.
+model PriceChange {
+  id                 String       @id @default(cuid())
+  productId          String
+  pricingModel       PricingModel
+  startingPriceCents Int?
+  createdAt          DateTime     @default(now())
+  product            Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, createdAt])
+}
+
+/// A public log of what people say is wrong with a listing, and what the maker answered.
+model Correction {
+  id         String           @id @default(cuid())
+  productId  String
+  userId     String
+  field      String
+  suggestion String
+  sourceUrl  String?
+  status     CorrectionStatus @default(OPEN)
+  response   String?
+  createdAt  DateTime         @default(now())
+  resolvedAt DateTime?
+  product    Product          @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user       User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([productId, createdAt])
+  @@index([userId])
 }
 
 /// Ledger behind User.peerPoints. The unique key stops the same action paying twice.

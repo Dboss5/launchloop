@@ -28,7 +28,9 @@ export default async function EditProduct({ params }: PageProps<"/products/[slug
             pricingModel: p.pricingModel, startingPrice: p.startingPriceCents === null ? "" : String(p.startingPriceCents / 100),
             platforms: p.platforms, categories: p.categories.map((c) => c.slug),
             useCases: p.useCases.join(", "), audiences: p.audiences.join(", "), alternatives: p.alternatives.join(", "),
-            media: p.media.map((m) => m.url).join("\n"), launchAt: launched ? "" : isoDay(p.launchAt),
+            media: p.media.map((m) => m.url).join("\n"), launchAt: launched ? "" : isoDay(p.launchAt), teaser: p.teaser,
+            pricingUrl: p.pricingUrl ?? "", integrations: p.integrations.join(", "),
+            paymentMethods: p.paymentMethods, currencies: p.currencies, dataRegions: p.dataRegions, safeguards: p.safeguards, languages: p.languages,
           },
         }}
       />

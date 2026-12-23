@@ -1,4 +1,4 @@
-import type { PricingModel } from "@/generated/prisma/enums";
+import type { PricingModel, ReviewBasis } from "@/generated/prisma/enums";
 
 export const PRICING_LABELS: Record<PricingModel, string> = {
   FREE: "Free",
@@ -7,6 +7,9 @@ export const PRICING_LABELS: Record<PricingModel, string> = {
   SUBSCRIPTION: "Subscription",
   OPEN_SOURCE: "Open source",
 };
+
+/** Self-reported, and shown that way. */
+export const BASIS_LABELS: Record<ReviewBasis, string> = { PAID: "Paying customer", FREE_PLAN: "Uses it for free", TRIAL: "Tried it" };
 
 export const PLATFORMS = ["Web", "macOS", "Windows", "Linux", "iOS", "Android", "Browser extension", "API", "CLI"] as const;
 

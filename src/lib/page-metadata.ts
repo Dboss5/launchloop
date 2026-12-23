@@ -35,7 +35,7 @@ function attributes(tag: string) {
 
 const SKIP = new Set(["script", "style", "noscript", "svg", "template", "iframe"]);
 
-export function readMetadata(html: string, pageUrl: string): PageMetadata {
+export function readMetadata(html: string, pageUrl: string, maxText = 12_000): PageMetadata {
   // ASCII only: toLowerCase() can change the length of some characters and shift every index.
   const lower = html.replace(/[A-Z]+/g, (c) => c.toLowerCase());
   const meta = new Map<string, string>();
@@ -48,7 +48,7 @@ export function readMetadata(html: string, pageUrl: string): PageMetadata {
   while (i < html.length) {
     const open = html.indexOf("<", i);
     const end = open === -1 ? html.length : open;
-    if (end > i && textLength < 12_000) {
+    if (end > i && textLength < maxText) {
       const piece = clean(html.slice(i, Math.min(end, i + 4_000)));
       if (piece) {
         text.push(piece);
@@ -104,6 +104,6 @@ export function readMetadata(html: string, pageUrl: string): PageMetadata {
     description: meta.get("og:description") || meta.get("description") || meta.get("twitter:description") || "",
     image: httpsUrl(meta.get("og:image") || meta.get("twitter:image")),
     icon: httpsUrl(icons[0]?.href),
-    text: text.join(" ").slice(0, 12_000),
+    text: text.join(" ").slice(0, maxText),
   };
 }

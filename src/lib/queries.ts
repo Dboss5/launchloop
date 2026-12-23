@@ -2,7 +2,10 @@ import "server-only";
 import { cache } from "react";
 import type { Prisma, PricingModel } from "@/generated/prisma/client";
 import { db } from "./db";
+import { priceLabel } from "./format";
 import { periodRange, type Period } from "./periods";
+import { adminEmails } from "./admins";
+import { matchProducts, type Need } from "./match";
 import { launchScore, VELOCITY_WINDOW_HOURS } from "./scoring";
 
 const cardInclude = {
@@ -16,13 +19,17 @@ export type BoardEntry = ProductCardData & { recentVotes: number };
 /** Live products only: not hidden, and past their launch time. */
 const visible = (now = new Date()): Prisma.ProductWhereInput => ({ hidden: false, launchAt: { lte: now } });
 
+/** Live products that still work. Only these are ranked, matched or suggested. */
+const active = (now = new Date()): Prisma.ProductWhereInput => ({ ...visible(now), discontinuedAt: null, siteStatus: { not: "DOWN" } });
+export const isActive = (p: { discontinuedAt: Date | null; siteStatus: string }) => !p.discontinuedAt && p.siteStatus !== "DOWN";
+
 export async function launchBoard(period: Period, at: Date): Promise<BoardEntry[]> {
   const prisma = await db();
   const now = new Date();
   const { start, end } = periodRange(period, at);
   const until = end < now ? end : now;
   const products = await prisma.product.findMany({
-    where: { hidden: false, launchAt: { gte: start, lt: end, lte: now } },
+    where: { ...active(now), launchAt: { gte: start, lt: end, lte: now } },
     include: cardInclude,
   });
   if (!products.length) return [];
@@ -74,7 +81,8 @@ export async function searchProducts(filters: Filters) {
   const { q, category, pricing, platform, sort = "visibility", take = 20, skip = 0 } = filters;
   const words = (q ?? "").trim().split(/\s+/).filter(Boolean).slice(0, 6);
   const where: Prisma.ProductWhereInput = {
-    ...visible(),
+    // A search by name should still find a closed product, clearly marked. Browsing should not.
+    ...(words.length ? visible() : active()),
     ...(category && { categories: { some: { slug: category } } }),
     ...(pricing && { pricingModel: pricing }),
     ...(platform && { platforms: { has: platform } }),
@@ -119,6 +127,9 @@ const productInclude = {
   owner: { select: { id: true, name: true, handle: true, image: true, headline: true, peerPoints: true } },
   media: { orderBy: { position: "asc" } },
   updates: { orderBy: { createdAt: "desc" }, take: 20 },
+  prices: { orderBy: { createdAt: "desc" }, take: 20 },
+  corrections: { orderBy: { createdAt: "desc" }, take: 30, include: { user: { select: { name: true, handle: true } } } },
+  _count: { select: { follows: true } },
   reviews: {
     orderBy: { createdAt: "desc" },
     take: 50,
@@ -146,14 +157,16 @@ export function isLive(p: { hidden: boolean; launchAt: Date }) {
   return !p.hidden && p.launchAt <= new Date();
 }
 
-export function canView(p: { hidden: boolean; launchAt: Date; ownerId: string }, viewer: { id: string; isAdmin: boolean } | null) {
-  return isLive(p) || viewer?.isAdmin || viewer?.id === p.ownerId;
+export const isUpcoming = (p: { hidden: boolean; launchAt: Date; teaser: boolean }) => p.teaser && !p.hidden && p.launchAt > new Date();
+
+export function canView(p: { hidden: boolean; launchAt: Date; teaser: boolean; ownerId: string }, viewer: { id: string; isAdmin: boolean } | null) {
+  return isLive(p) || isUpcoming(p) || viewer?.isAdmin || viewer?.id === p.ownerId;
 }
 
 /** Listed products a buyer might weigh against this one: named alternatives first, then category peers. */
 export async function comparableProducts(p: { id: string; alternatives: string[]; categories: { slug: string }[] }, take = 3) {
   const prisma = await db();
-  const base = { ...visible(), id: { not: p.id } };
+  const base = { ...active(), id: { not: p.id } };
   const named = p.alternatives.length
     ? await prisma.product.findMany({
         where: { ...base, name: { in: p.alternatives, mode: "insensitive" } },
@@ -203,7 +216,7 @@ export const getCategories = cache(async () => {
   const prisma = await db();
   return prisma.category.findMany({
     orderBy: { name: "asc" },
-    include: { _count: { select: { products: { where: visible() } } } },
+    include: { _count: { select: { products: { where: active() } } } },
   });
 });
 
@@ -248,3 +261,120 @@ export const getMaker = cache(async (handle: string) => {
     },
   });
 });
+
+/** Live products few people have opened yet. Everyone gets this spot, whatever audience they bring. */
+export async function leastSeen(take: number) {
+  const prisma = await db();
+  const since = new Date(Date.now() - 60 * 86_400_000);
+  return prisma.product.findMany({
+    where: { ...active(), launchAt: { gte: since, lte: new Date() } },
+    include: cardInclude,
+    orderBy: [{ viewCount: "asc" }, { launchAt: "asc" }],
+    take,
+  });
+}
+
+export async function upcomingProducts() {
+  const prisma = await db();
+  return prisma.product.findMany({
+    where: { hidden: false, teaser: true, launchAt: { gt: new Date() } },
+    include: { ...cardInclude, _count: { select: { follows: true } } },
+    orderBy: { launchAt: "asc" },
+    take: 100,
+  });
+}
+
+/** Reads up to 1,000 of the most active products into memory. Move the text match into SQL when the directory outgrows that. */
+export async function findMatches(need: Need) {
+  const prisma = await db();
+  const products = await prisma.product.findMany({ where: active(), include: cardInclude, orderBy: ORDER.visibility, take: 1000 });
+  return { considered: products.length, ...matchProducts(products, need) };
+}
+
+export async function followedIds(userId: string | undefined, productIds: string[]) {
+  if (!userId || !productIds.length) return new Set<string>();
+  const prisma = await db();
+  const rows = await prisma.follow.findMany({ where: { userId, productId: { in: productIds } }, select: { productId: true } });
+  return new Set(rows.map((r) => r.productId));
+}
+
+export type FollowEvent = { id: string; at: Date; product: { slug: string; name: string }; title: string; body?: string };
+
+/** What happened to the products someone follows, since they started following them. */
+export async function followFeed(userId: string, take = 50): Promise<FollowEvent[]> {
+  const prisma = await db();
+  const follows = await prisma.follow.findMany({
+    where: { userId, product: { hidden: false } },
+    take: 500,
+    orderBy: { createdAt: "desc" },
+    include: { product: { select: { id: true, slug: true, name: true, tagline: true, launchAt: true, discontinuedAt: true, siteStatus: true, siteDownSince: true } } },
+  });
+  if (!follows.length) return [];
+  const since = new Map(follows.map((f) => [f.productId, f.createdAt]));
+  const oldest = follows[follows.length - 1].createdAt;
+  const where = { productId: { in: [...since.keys()] }, createdAt: { gte: oldest } };
+  const [updates, prices] = await Promise.all([
+    prisma.makerUpdate.findMany({ where, orderBy: { createdAt: "desc" }, take: 200 }),
+    prisma.priceChange.findMany({ where, orderBy: { createdAt: "desc" }, take: 200 }),
+  ]);
+  const product = new Map(follows.map((f) => [f.productId, f.product]));
+  const events: (FollowEvent & { productId: string })[] = [
+    ...updates.map((u) => ({ id: u.id, productId: u.productId, at: u.createdAt, product: product.get(u.productId)!, title: u.title, body: u.body })),
+    ...prices.map((c) => ({ id: c.id, productId: c.productId, at: c.createdAt, product: product.get(c.productId)!, title: `Price is now ${priceLabel(c)}` })),
+    ...follows.flatMap(({ product: p }) => [
+      ...(p.launchAt <= new Date() ? [{ id: `${p.id}-launch`, productId: p.id, at: p.launchAt, product: p, title: "Launched", body: p.tagline }] : []),
+      ...(p.discontinuedAt ? [{ id: `${p.id}-closed`, productId: p.id, at: p.discontinuedAt, product: p, title: "Discontinued by the maker" }] : []),
+      ...(p.siteStatus === "DOWN" && p.siteDownSince ? [{ id: `${p.id}-down`, productId: p.id, at: p.siteDownSince, product: p, title: "The website stopped answering" }] : []),
+    ]),
+  ];
+  return events
+    .filter((e) => e.at > since.get(e.productId)! && e.at <= new Date())
+    .sort((a, b) => b.at.getTime() - a.at.getTime())
+    .slice(0, take);
+}
+
+/** People who run this site. Their own products carry a label, because this site ranks them. */
+export const teamIds = cache(async () => {
+  const emails = adminEmails();
+  if (!emails.length) return new Set<string>();
+  const prisma = await db();
+  const rows = await prisma.user.findMany({ where: { email: { in: emails, mode: "insensitive" } }, select: { id: true } });
+  return new Set(rows.map((r) => r.id));
+});
+
+/** Daily views, visits and upvotes for the maker's results page, oldest day first. */
+export async function dailyResults(productId: string, days = 30) {
+  const prisma = await db();
+  const today = Math.floor(Date.now() / 86_400_000);
+  const since = new Date((today - days + 1) * 86_400_000);
+  const where = { productId, createdAt: { gte: since } };
+  const [views, clicks, votes, follows] = await Promise.all([
+    prisma.view.groupBy({ by: ["day"], where: { productId, day: { gte: since } }, _count: { _all: true } }),
+    prisma.click.groupBy({ by: ["day"], where: { productId, day: { gte: since } }, _count: { _all: true } }),
+    prisma.vote.count({ where }),
+    prisma.follow.count({ where }),
+  ]);
+  const byDay = (rows: typeof views) => new Map(rows.map((r) => [Math.floor(r.day.getTime() / 86_400_000), r._count._all]));
+  const [v, c] = [byDay(views), byDay(clicks)];
+  const rows = Array.from({ length: days }, (_, i) => {
+    const day = today - days + 1 + i;
+    return { day: new Date(day * 86_400_000), views: v.get(day) ?? 0, visits: c.get(day) ?? 0 };
+  });
+  const sum = (key: "views" | "visits") => rows.reduce((n, r) => n + r[key], 0);
+  return { rows, views: sum("views"), visits: sum("visits"), votes, follows };
+}
+
+export async function visitsSent(productId: string, days = 30) {
+  const prisma = await db();
+  return prisma.click.count({ where: { productId, day: { gte: new Date(Date.now() - days * 86_400_000) } } });
+}
+
+export async function followedProducts(userId: string) {
+  const prisma = await db();
+  return prisma.product.findMany({
+    where: { hidden: false, follows: { some: { userId } } },
+    select: { id: true, slug: true, name: true, logoUrl: true },
+    orderBy: { name: "asc" },
+    take: 500,
+  });
+}

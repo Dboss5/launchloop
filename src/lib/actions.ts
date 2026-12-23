@@ -4,15 +4,18 @@ import { refresh, revalidatePath } from "next/cache";
 import type { Prisma } from "@/generated/prisma/client";
 import { getViewer, type Viewer } from "./auth";
 import { draftFromUrl, type Draft } from "./autofill";
+import { isDemo } from "./config";
 import { db } from "./db";
+import { checkProduct } from "./checks";
 import { MrrError, readStripeMrr } from "./mrr";
 import { award, POINT_RULES, revoke } from "./points";
-import { getCategories, isLive } from "./queries";
+import { siteProvesOwner } from "./ownership";
+import { getCategories, isLive, isUpcoming } from "./queries";
 import { withinLimit } from "./rate-limit";
-import { refreshVisibility } from "./ranking";
+import { recountReviews, refreshVisibility } from "./ranking";
 import { FetchError } from "./safe-fetch";
 import { uniqueSlug } from "./slug";
-import { commentInput, fieldErrors, productInput, profileInput, reviewInput, updateInput, type FieldErrors, type ProductInput } from "./validation";
+import { answerInput, commentInput, correctionInput, fieldErrors, productInput, profileInput, reasonInput, reviewInput, updateInput, type FieldErrors, type ProductInput } from "./validation";
 import { mediaType } from "./video";
 
 type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string; fields?: FieldErrors };
@@ -114,7 +117,7 @@ export async function saveReview(input: unknown): Promise<Result<{ points: numbe
   if (!parsed.success) return fail(Object.values(fieldErrors(parsed.error))[0]);
   const m = await member("review", 20);
   if ("error" in m) return fail(m.error);
-  const { productId, rating, body } = parsed.data;
+  const { productId, rating, body, basis, incentivised } = parsed.data;
   const product = await liveProduct(productId);
   if (!product) return fail(NOT_FOUND);
   if (product.ownerId === m.viewer.id) return fail("You can't review your own product.");
@@ -122,12 +125,8 @@ export async function saveReview(input: unknown): Promise<Result<{ points: numbe
   const prisma = await db();
   const key = { userId: m.viewer.id, productId };
   const points = await prisma.$transaction(async (tx) => {
-    await tx.review.upsert({ where: { userId_productId: key }, create: { ...key, rating, body }, update: { rating, body } });
-    const totals = await tx.review.aggregate({ where: { productId }, _count: { _all: true }, _sum: { rating: true } });
-    await tx.product.update({
-      where: { id: productId },
-      data: { reviewCount: totals._count._all, ratingSum: totals._sum.rating ?? 0 },
-    });
+    await tx.review.upsert({ where: { userId_productId: key }, create: { ...key, rating, body, basis, incentivised }, update: { rating, body, basis, incentivised } });
+    await recountReviews(tx, productId);
     await refreshVisibility(tx, productId);
     return body.length >= POINT_RULES.review.minLength ? award(tx, m.viewer.id, "review", productId) : 0;
   });
@@ -210,6 +209,7 @@ export async function saveProduct(input: ProductInput, id?: string): Promise<Res
   if (!slugs.length) return fail("Check the highlighted fields.", { categories: "Pick at least one category." });
   const data = {
     ...fields,
+    detailsConfirmedAt: now,
     url: listingUrl(url),
     startingPriceCents: startingPrice === null ? null : Math.round(startingPrice * 100),
   };
@@ -223,10 +223,19 @@ export async function saveProduct(input: ProductInput, id?: string): Promise<Res
     const owned = await ownedProduct(id, m.viewer);
     if (!owned) return fail("Only the maker can edit this product.");
     const upcoming = owned.launchAt > now;
+    const before = await prisma.product.findUniqueOrThrow({ where: { id }, select: { url: true, pricingUrl: true, pricingModel: true, startingPriceCents: true } });
+    const priceMoved = before.pricingModel !== data.pricingModel || before.startingPriceCents !== data.startingPriceCents;
+    const siteMoved = before.url !== data.url;
+    const hostMoved = new URL(before.url).hostname !== new URL(data.url).hostname;
     await prisma.product.update({
       where: { id },
       data: {
         ...data,
+        // A result only vouches for what was there when we looked.
+        ...((priceMoved || siteMoved || before.pricingUrl !== data.pricingUrl) && { priceCheck: null, priceCheckedAt: null, siteCheckedAt: null }),
+        ...(siteMoved && { siteStatus: "UNKNOWN", siteFailures: 0, siteDownSince: null }),
+        ...(hostMoved && { ownerProvenAt: null }),
+        ...(priceMoved && { prices: { create: { pricingModel: data.pricingModel, startingPriceCents: data.startingPriceCents } } }),
         // A launch date can move only until it arrives. No relaunching for a second day on the board.
         ...(upcoming && { launchAt: launch }),
         categories: { set: slugs },
@@ -240,7 +249,7 @@ export async function saveProduct(input: ProductInput, id?: string): Promise<Res
   const slug = await uniqueSlug(fields.name, async (s) => Boolean(await prisma.product.findUnique({ where: { slug: s } })), "product");
   await prisma.$transaction(async (tx) => {
     const product = await tx.product.create({
-      data: { ...data, slug, launchAt: launch, ownerId: m.viewer.id, categories: { connect: slugs }, media: { create: mediaRows } },
+      data: { ...data, slug, launchAt: launch, ownerId: m.viewer.id, categories: { connect: slugs }, media: { create: mediaRows }, prices: { create: { pricingModel: data.pricingModel, startingPriceCents: data.startingPriceCents } } },
     });
     await award(tx, m.viewer.id, "launch", product.id);
   });
@@ -289,12 +298,135 @@ export async function saveProfile(input: unknown): Promise<Result<{ handle: stri
   return { ok: true, handle: m.viewer.handle };
 }
 
-/** Moderation. Admins are listed in ADMIN_EMAILS. */
-export async function setHidden(productId: string, hidden: boolean): Promise<Result> {
+/** Moderation. Admins are listed in ADMIN_EMAILS. The maker always gets the reason and can answer it. */
+export async function setHidden(productId: string, hidden: boolean, reason = ""): Promise<Result> {
   const viewer = await getViewer();
   if (!viewer?.isAdmin) return fail("Only admins can do that.");
+  const parsed = hidden ? reasonInput.safeParse(reason) : null;
+  if (parsed && !parsed.success) return fail(`Give the maker a reason. ${parsed.error.issues[0].message}`);
   const prisma = await db();
-  const { slug } = await prisma.product.update({ where: { id: String(productId) }, data: { hidden: Boolean(hidden) } });
+  const { slug } = await prisma.product.update({
+    where: { id: String(productId) },
+    data: { hidden: Boolean(hidden), hiddenReason: parsed?.data ?? null, appeal: null },
+  });
   revalidatePath(`/products/${slug}`);
   return { ok: true };
+}
+
+export async function appealHidden(productId: string, message: string): Promise<Result> {
+  const parsed = reasonInput.safeParse(message);
+  if (!parsed.success) return fail(parsed.error.issues[0].message);
+  const m = await member("appeal", 5, 86_400);
+  if ("error" in m) return fail(m.error);
+  const product = await ownedProduct(String(productId), m.viewer);
+  if (!product?.hidden) return fail("Only the maker of a hidden listing can appeal.");
+  const prisma = await db();
+  await prisma.product.update({ where: { id: product.id }, data: { appeal: parsed.data } });
+  revalidatePath(`/products/${product.slug}`);
+  return { ok: true };
+}
+
+export async function setFollow(productId: string, on: boolean): Promise<Result> {
+  const m = await member("follow", 200);
+  if ("error" in m) return fail(m.error);
+  const prisma = await db();
+  const product = await prisma.product.findUnique({ where: { id: String(productId) }, select: { id: true, hidden: true, launchAt: true, teaser: true } });
+  if (!product || !(isLive(product) || isUpcoming(product))) return fail(NOT_FOUND);
+  const key = { userId: m.viewer.id, productId: product.id };
+  if (on) await prisma.follow.createMany({ data: [key], skipDuplicates: true });
+  else await prisma.follow.deleteMany({ where: key });
+  refresh();
+  return { ok: true };
+}
+
+export async function markFollowingSeen() {
+  const viewer = await getViewer();
+  if (!viewer) return;
+  const prisma = await db();
+  await prisma.user.update({ where: { id: viewer.id }, data: { followingSeenAt: new Date() } });
+}
+
+export async function suggestCorrection(input: unknown): Promise<Result> {
+  const parsed = correctionInput.safeParse(input);
+  if (!parsed.success) return fail("Check the highlighted fields.", fieldErrors(parsed.error));
+  const m = await member("correction", 10, 86_400);
+  if ("error" in m) return fail(m.error);
+  const product = await liveProduct(parsed.data.productId);
+  if (!product) return fail(NOT_FOUND);
+  if (product.ownerId === m.viewer.id) return fail("This is your listing. Edit it instead.");
+  const prisma = await db();
+  await prisma.correction.create({ data: { ...parsed.data, userId: m.viewer.id } });
+  revalidatePath(`/products/${product.slug}`);
+  return { ok: true };
+}
+
+export async function answerCorrection(input: unknown): Promise<Result> {
+  const parsed = answerInput.safeParse(input);
+  if (!parsed.success) return fail(Object.values(fieldErrors(parsed.error))[0]);
+  const m = await member("answer", 60);
+  if ("error" in m) return fail(m.error);
+  const { id, accept, response } = parsed.data;
+  const prisma = await db();
+  const correction = await prisma.correction.findFirst({ where: { id, status: "OPEN", product: { ownerId: m.viewer.id } }, include: { product: { select: { slug: true } } } });
+  if (!correction) return fail("That report was already answered.");
+  await prisma.$transaction(async (tx) => {
+    const { count } = await tx.correction.updateMany({
+      where: { id, status: "OPEN" },
+      data: { status: accept ? "ACCEPTED" : "DECLINED", response: response || null, resolvedAt: new Date() },
+    });
+    if (count && accept) await award(tx, correction.userId, "correction", id);
+  });
+  revalidatePath(`/products/${correction.product.slug}`);
+  return { ok: true };
+}
+
+export async function replyToReview(reviewId: string, reply: string): Promise<Result> {
+  const parsed = reasonInput.safeParse(reply);
+  if (!parsed.success) return fail(parsed.error.issues[0].message);
+  const m = await member("reply", 40);
+  if ("error" in m) return fail(m.error);
+  const prisma = await db();
+  const review = await prisma.review.findFirst({ where: { id: String(reviewId), product: { ownerId: m.viewer.id } }, include: { product: { select: { slug: true } } } });
+  if (!review) return fail("Only the maker can answer a review.");
+  // Raw SQL leaves updatedAt alone: a maker's reply must not make an old review count as new.
+  await prisma.$executeRaw`UPDATE "Review" SET "reply" = ${parsed.data}, "repliedAt" = NOW() AT TIME ZONE 'UTC' WHERE "id" = ${review.id}`;
+  revalidatePath(`/products/${review.product.slug}`);
+  return { ok: true };
+}
+
+export async function confirmDetails(productId: string): Promise<Result> {
+  const m = await member("confirm", 20);
+  if ("error" in m) return fail(m.error);
+  const product = await ownedProduct(String(productId), m.viewer);
+  if (!product) return fail("Only the maker can confirm the details.");
+  const prisma = await db();
+  await prisma.product.update({ where: { id: product.id }, data: { detailsConfirmedAt: new Date() } });
+  revalidatePath(`/products/${product.slug}`);
+  return { ok: true };
+}
+
+export async function setDiscontinued(productId: string, on: boolean): Promise<Result> {
+  const m = await member("discontinue", 10);
+  if ("error" in m) return fail(m.error);
+  const product = await ownedProduct(String(productId), m.viewer);
+  if (!product) return fail("Only the maker can close this listing.");
+  const prisma = await db();
+  await prisma.product.update({ where: { id: product.id }, data: { discontinuedAt: on ? new Date() : null } });
+  revalidatePath(`/products/${product.slug}`);
+  return { ok: true };
+}
+
+/** Lets a maker have their site visited now rather than wait for the daily round. */
+export async function checkNow(productId: string): Promise<Result<{ up: boolean; proven: boolean }>> {
+  const m = await member("check", 10);
+  if ("error" in m) return fail(m.error);
+  const owned = await ownedProduct(String(productId), m.viewer);
+  if (!owned) return fail("Only the maker can ask for a check.");
+  if (isDemo) return fail("Demo products have no real website to check.");
+  const prisma = await db();
+  const product = await prisma.product.findUniqueOrThrow({ where: { id: owned.id } });
+  const [{ up }, proven] = await Promise.all([checkProduct(prisma, product), siteProvesOwner(product)]);
+  if (proven) await prisma.product.updateMany({ where: { id: product.id, url: product.url }, data: { ownerProvenAt: new Date() } });
+  revalidatePath(`/products/${product.slug}`);
+  return { ok: true, up, proven };
 }

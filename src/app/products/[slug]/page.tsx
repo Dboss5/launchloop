@@ -2,22 +2,29 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Check, FileJson } from "lucide-react";
+import { Corrections } from "@/components/corrections";
 import { Discussion, type CommentNode } from "@/components/comments";
-import { AdminTools, MakerTools } from "@/components/maker-tools";
+import { BuyingFacts, Evidence, PriceHistory, StatusNotice } from "@/components/evidence";
+import { FollowButton } from "@/components/follow-button";
+import { AdminTools, AppealForm, MakerTools } from "@/components/maker-tools";
 import { MediaCarousel } from "@/components/media-carousel";
-import { MrrBadge, Pill, ScorePill, Stars } from "@/components/pills";
+import { MrrBadge, Pill, Stars } from "@/components/pills";
 import { ProductLogo } from "@/components/product-logo";
-import { HelpfulButton, ReviewForm } from "@/components/reviews";
+import { HelpfulButton, ReplyForm, ReviewForm } from "@/components/reviews";
 import { buttonVariants } from "@/components/ui/button";
 import { UpdateItem } from "@/components/update-item";
 import { UpvoteButton } from "@/components/upvote-button";
 import { UserAvatar } from "@/components/user-avatar";
+import { ViewBeacon } from "@/components/view-beacon";
 import { VisitLink } from "@/components/visit-link";
+import { WhyRank } from "@/components/why-rank";
 import { getViewer, type Viewer } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { averageRating, plural, priceLabel, timeAgo } from "@/lib/format";
+import { averageRating, BASIS_LABELS, plural, priceLabel, timeAgo } from "@/lib/format";
+import { ownerTag } from "@/lib/ownership";
 import { productJsonLd } from "@/lib/public-api";
-import { canView, comparableProducts, getProduct, isLive, votedIds, type ProductCardData, type ProductDetail } from "@/lib/queries";
+import { reviewCounts } from "@/lib/scoring";
+import { canView, comparableProducts, followedIds, getProduct, isActive, isLive, isUpcoming, teamIds, visitsSent, votedIds, type ProductCardData, type ProductDetail } from "@/lib/queries";
 
 export const dynamic = "force-dynamic";
 
@@ -60,13 +67,18 @@ function buildThread(p: ProductDetail, viewer: Viewer | null): CommentNode[] {
 export default async function ProductPage({ params }: PageProps<"/products/[slug]">) {
   const { product: p, viewer } = await load((await params).slug);
   const prisma = await db();
-  const [peers, voted, helpful] = await Promise.all([
+  const [peers, voted, followed, team, sent, helpful] = await Promise.all([
     comparableProducts(p),
     votedIds(viewer?.id, [p.id]),
+    followedIds(viewer?.id, [p.id]),
+    teamIds(),
+    visitsSent(p.id),
     viewer ? prisma.reviewHelpful.findMany({ where: { userId: viewer.id, review: { productId: p.id } }, select: { reviewId: true } }) : [],
   ]);
   const isOwner = viewer?.id === p.ownerId;
   const live = isLive(p);
+  const works = isActive(p);
+  const day = p.launchAt.toLocaleDateString("en-US", { dateStyle: "long", timeZone: "UTC" });
   const rating = averageRating(p);
   const signInHref = `/signin?next=${encodeURIComponent(`/products/${p.slug}`)}`;
   const marked = new Set(helpful.map((h) => h.reviewId));
@@ -75,11 +87,21 @@ export default async function ProductPage({ params }: PageProps<"/products/[slug
   return (
     <div className="space-y-8">
       {live && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(productJsonLd(p)).replace(/</g, "\\u003c") }} />}
+      {live && <ViewBeacon slug={p.slug} />}
       {!live && (
-        <p className="rounded-xl border border-tech/30 bg-tech/10 px-4 py-3 text-sm">
-          {p.hidden ? "This listing is hidden. Only you and admins can see it." : `Scheduled for ${p.launchAt.toLocaleDateString("en-US", { dateStyle: "long", timeZone: "UTC" })}, midnight UTC. Only you can see it until then.`}
-        </p>
+        <div className="rounded-xl border border-tech/30 bg-tech/10 px-4 py-3 text-sm">
+          {p.hidden ? (
+            <>
+              <p className="font-semibold">This listing is hidden. Only the maker and admins can see it.</p>
+              {p.hiddenReason && <p className="mt-1">Reason: {p.hiddenReason}</p>}
+              {isOwner ? <AppealForm productId={p.id} sent={p.appeal} /> : p.appeal && <p className="mt-2 whitespace-pre-line"><span className="font-semibold">The maker says:</span> {p.appeal}</p>}
+            </>
+          ) : (
+            <p>Launches {day}, midnight UTC. {isUpcoming(p) ? "Follow it and it'll show in Following that day." : "Only you can see it until then."}</p>
+          )}
+        </div>
       )}
+      {live && <StatusNotice product={p} peers={peers} />}
 
       <header className="flex flex-wrap items-center gap-x-5 gap-y-4">
         <ProductLogo name={p.name} src={p.logoUrl} className="size-16 rounded-2xl sm:size-20" />
@@ -89,20 +111,25 @@ export default async function ProductPage({ params }: PageProps<"/products/[slug
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             {rating !== null && <span className="mr-1 flex items-center gap-1.5 text-sm"><Stars value={rating} /><span className="text-muted-foreground tabular-nums">{rating.toFixed(1)} from {plural(p.reviewCount, "review")}</span></span>}
             <MrrBadge cents={p.mrrCents} currency={p.mrrCurrency} />
+            {team.has(p.ownerId) && <Pill title="Ranked by the same rules as everything else">From the LaunchLoop team</Pill>}
           </div>
         </div>
-        <div className="flex gap-2 max-sm:w-full max-sm:*:flex-1">
-          <VisitLink href={p.url} slug={p.slug} />
-          {live && <UpvoteButton wide productId={p.id} name={p.name} count={p.voteCount} voted={voted.has(p.id)} signedIn={Boolean(viewer)} isOwner={isOwner} />}
+        <div className="flex flex-wrap gap-2 max-sm:w-full max-sm:*:flex-1">
+          {works && <VisitLink href={p.url} slug={p.slug} />}
+          {!isOwner && !p.hidden && <FollowButton productId={p.id} name={p.name} following={followed.has(p.id)} signedIn={Boolean(viewer)} upcoming={!live} />}
+          {live && works && <UpvoteButton wide productId={p.id} name={p.name} count={p.voteCount} voted={voted.has(p.id)} signedIn={Boolean(viewer)} isOwner={isOwner} />}
         </div>
       </header>
 
-      {isOwner && <MakerTools productId={p.id} slug={p.slug} verified={Boolean(p.mrrVerifiedAt)} />}
+      {isOwner && <MakerTools productId={p.id} slug={p.slug} verified={Boolean(p.mrrVerifiedAt)} live={live} ownerTag={ownerTag(p.id)} ownerProven={Boolean(p.ownerProvenAt)} discontinued={Boolean(p.discontinuedAt)} />}
       {viewer?.isAdmin && <AdminTools productId={p.id} hidden={p.hidden} />}
 
       <div className="grid gap-10 lg:grid-cols-[minmax(0,1fr)_19rem]">
         <div className="min-w-0 space-y-12">
           <MediaCarousel items={p.media} name={p.name} />
+
+          {/* On small screens the sidebar ends up last, and this is the part people come for. */}
+          {!p.discontinuedAt && <div className="lg:hidden"><Evidence product={p} /></div>}
 
           <section aria-labelledby="about">
             <h2 id="about" className="text-xl font-bold">About {p.name}</h2>
@@ -115,6 +142,8 @@ export default async function ProductPage({ params }: PageProps<"/products/[slug
             )}
           </section>
 
+          <BuyingFacts product={p} />
+          <PriceHistory prices={p.prices} />
           {peers.length > 0 && <Comparison product={p} peers={peers} />}
 
           {p.updates.length > 0 && (
@@ -128,7 +157,7 @@ export default async function ProductPage({ params }: PageProps<"/products/[slug
             <h2 id="reviews" className="text-xl font-bold">Reviews</h2>
             <div className="mt-4 space-y-6">
               {!viewer && live && <Link href={signInHref} className={buttonVariants({ variant: "outline" })}>Sign in to review</Link>}
-              {viewer && !isOwner && live && <ReviewForm key={mine?.updatedAt.toISOString()} productId={p.id} existing={mine ? { rating: mine.rating, body: mine.body } : null} />}
+              {viewer && !isOwner && live && <ReviewForm key={mine?.updatedAt.toISOString()} productId={p.id} existing={mine ?? null} />}
               {p.reviews.map((r) => (
                 <article key={r.id} className="flex gap-3">
                   <UserAvatar name={r.user.name} image={r.user.image} />
@@ -138,14 +167,31 @@ export default async function ProductPage({ params }: PageProps<"/products/[slug
                       <Stars value={r.rating} />
                       <time dateTime={r.createdAt.toISOString()} className="text-muted-foreground">{timeAgo(r.createdAt)}</time>
                     </div>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      {[r.basis && BASIS_LABELS[r.basis], r.incentivised && "Offered something for this review", !reviewCounts(r) && "Not counted in the rating"].filter(Boolean).join(" · ")}
+                    </p>
                     <p className="mt-1 max-w-prose text-sm break-words whitespace-pre-line">{r.body}</p>
+                    {r.reply && <p className="mt-2 max-w-prose border-l-2 pl-3 text-sm break-words whitespace-pre-line"><span className="font-semibold">Maker:</span> {r.reply}</p>}
+                    <div className="flex flex-wrap items-center gap-2">
                     <HelpfulButton reviewId={r.id} count={r._count.helpful} on={marked.has(r.id)} signedIn={Boolean(viewer)} own={r.userId === viewer?.id} signInHref={signInHref} />
+                    {isOwner && <ReplyForm reviewId={r.id} existing={r.reply} />}
+                    </div>
                   </div>
                 </article>
               ))}
               {!p.reviews.length && <p className="text-sm text-muted-foreground">No reviews yet.</p>}
             </div>
           </section>
+
+          {live && (
+            <Corrections
+              productId={p.id} signedIn={Boolean(viewer)} isOwner={isOwner} signInHref={signInHref}
+              reports={p.corrections.map((c) => ({
+                id: c.id, field: c.field, suggestion: c.suggestion, sourceUrl: c.sourceUrl, status: c.status, response: c.response,
+                by: c.user.name ?? c.user.handle, when: timeAgo(c.createdAt),
+              }))}
+            />
+          )}
 
           <section aria-labelledby="discussion">
             <h2 id="discussion" className="mb-4 text-xl font-bold">Discussion</h2>
@@ -154,6 +200,8 @@ export default async function ProductPage({ params }: PageProps<"/products/[slug
         </div>
 
         <aside className="space-y-6">
+          {!p.discontinuedAt && <div className="max-lg:hidden"><Evidence product={p} /></div>}
+          {live && <WhyRank productId={p.id} score={p.visibilityScore} ranked={works} />}
           <section aria-label="Maker" className="rounded-xl border bg-card p-5">
             <Link href={`/makers/${p.owner.handle}`} className="group flex items-center gap-3">
               <UserAvatar name={p.owner.name} image={p.owner.image} className="size-11" />
@@ -166,10 +214,10 @@ export default async function ProductPage({ params }: PageProps<"/products/[slug
           </section>
 
           <dl className="space-y-4 rounded-xl border bg-card p-5 text-sm">
-            <Fact term="Visibility"><ScorePill score={p.visibilityScore} /></Fact>
             <Fact term="Pricing">{priceLabel(p)}</Fact>
             <Fact term="Platforms">{p.platforms.join(", ")}</Fact>
             <Fact term="Launched"><time dateTime={p.launchAt.toISOString()}>{p.launchAt.toLocaleDateString("en-US", { dateStyle: "medium", timeZone: "UTC" })}</time></Fact>
+            {live && <Fact term="Visits sent to the website">{plural(sent, "person", "people")} in 30 days</Fact>}
             <Fact term="Categories">
               <span className="flex flex-wrap gap-1.5">
                 {p.categories.map((c) => <Link key={c.slug} href={`/categories/${c.slug}`}><Pill className="hover:text-foreground">{c.name}</Pill></Link>)}
@@ -215,6 +263,8 @@ function Comparison({ product, peers }: { product: ProductCardData; peers: Produ
     ["Pricing", (p) => priceLabel(p)],
     ["Rating", (p) => (p.reviewCount ? `${averageRating(p)!.toFixed(1)} (${p.reviewCount})` : "No reviews")],
     ["Visibility", (p) => Math.round(p.visibilityScore)],
+    ["Works with", (p) => p.integrations.join(", ") || "Not answered"],
+    ["Stores data in", (p) => p.dataRegions.join(", ") || "Not answered"],
     ["Upvotes", (p) => p.voteCount.toLocaleString("en-US")],
     ["Platforms", (p) => p.platforms.join(", ")],
   ];

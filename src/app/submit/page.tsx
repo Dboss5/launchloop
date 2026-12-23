@@ -13,7 +13,7 @@ export default async function Submit() {
   return (
     <div className="mx-auto max-w-2xl">
       <h1 className="text-3xl font-bold">Submit a product</h1>
-      <p className="mt-2 mb-6 text-muted-foreground">Start with the address of your website.</p>
+      <p className="mt-2 mb-6 text-muted-foreground">Free, with nothing to pay for later. Start with the address of your website. <a href="/how-it-works#makers" className="font-medium text-foreground underline underline-offset-2">What we accept</a></p>
       <ProductForm categories={await getCategories()} today={isoDay(new Date())} />
     </div>
   );

@@ -9,13 +9,15 @@ export const metadata: Metadata = {
 
 const ENDPOINTS = [
   ["GET /api/v1/products", "Search and filter. Takes q, category, pricing, platform, sort, limit (up to 100) and offset."],
-  ["GET /api/v1/products/{slug}", "One listing, with reviews, updates and comparable products."],
+  ["GET /api/v1/products/{slug}", "One listing, with check results and dates, price history, corrections, reviews and comparable products."],
+  ["GET /api/v1/match", "Up to three products for a set of needs, with reasons. Takes need, budget, platform, works_with, region, pay, currency and safeguards (repeatable)."],
   ["GET /feed.json", "The 50 newest launches as a JSON Feed."],
   ["GET /llms.txt", "A plain-text guide to the directory for language models."],
 ] as const;
 
 const TOOLS = [
   ["search_products", "Find products by need, category, price or platform."],
+  ["match_products", "Get up to three products that meet a buyer's requirements, with reasons."],
   ["get_product", "Read one listing in full."],
   ["get_leaderboard", "See top launches for a day, week or month."],
   ["find_alternatives", "Compare a product with similar ones."],

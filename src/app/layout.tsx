@@ -29,9 +29,8 @@ export const viewport: Viewport = {
 };
 
 const FOOTER = [
-  ["/leaderboard", "Leaderboard"],
-  ["/discover", "Discover"],
-  ["/updates", "Build in public"],
+  ["/how-it-works", "How it works"],
+  ["/makers", "Makers"],
   ["/developers", "API and MCP"],
   ["/llms.txt", "llms.txt"],
 ] as const;

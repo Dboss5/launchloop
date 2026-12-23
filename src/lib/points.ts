@@ -5,6 +5,7 @@ export const POINT_RULES = {
   update: { points: 5, label: "Post a changelog or milestone" },
   review: { points: 15, label: "Write a detailed review", minLength: 120 },
   comment: { points: 3, label: "Leave a useful comment", minLength: 40 },
+  correction: { points: 5, label: "Report a mistake the maker confirms" },
   helpful: { points: 5, label: "Have a review marked helpful" },
 } as const;
 

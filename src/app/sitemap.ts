@@ -14,7 +14,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     getCategories(),
   ]);
   return [
-    ...["/", "/leaderboard", "/discover", "/updates", "/makers", "/developers"].map((path) => ({ url: absoluteUrl(path) })),
+    ...["/", "/leaderboard", "/discover", "/find", "/upcoming", "/how-it-works", "/updates", "/makers", "/developers"].map((path) => ({ url: absoluteUrl(path) })),
     ...categories.map((c) => ({ url: absoluteUrl(`/categories/${c.slug}`) })),
     ...products.map((p) => ({ url: absoluteUrl(`/products/${p.slug}`), lastModified: p.updatedAt })),
     ...makers.map((m) => ({ url: absoluteUrl(`/makers/${m.handle}`) })),
