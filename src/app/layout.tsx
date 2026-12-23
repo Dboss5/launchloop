@@ -45,7 +45,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <a href="#main" className="sr-only z-50 rounded-lg bg-card px-4 py-2 focus:not-sr-only focus:absolute focus:top-2 focus:left-2">Skip to content</a>
           {isDemo && (
             <p className="bg-tech px-4 py-2 text-center text-sm text-white">
-              Demo mode. Products, people and numbers are fictional, and changes reset.{" "}
+              Demo mode. Products, people and numbers are fictional, and changes can disappear at any time.{" "}
               {!viewer && <Link href="/signin" className="font-semibold underline underline-offset-2">Sign in as the demo maker</Link>}
             </p>
           )}
